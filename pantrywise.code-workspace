@@ -1,0 +1,45 @@
+{
+  "folders": [
+    {
+      "name": "pantrywise",
+      "path": ".",
+    },
+    {
+      "name": "api",
+      "path": "api",
+    },
+    {
+      "name": "frontend",
+      "path": "frontend",
+    },
+  ],
+  "launch": {
+    "configurations": [],
+    "compounds": [
+      {
+        "name": "Full Stack (API + Frontend)",
+        "configurations": [
+          {
+            "folder": "api",
+            "name": "Debug API",
+          },
+          {
+            "folder": "frontend",
+            "name": "Serve Frontend (dev)",
+          },
+          {
+            "folder": "frontend",
+            "name": "Debug Frontend (Chrome)",
+          },
+        ],
+        "stopAll": true,
+      },
+    ],
+  },
+  "settings": {
+    "files.exclude": {
+      "api": true,
+      "frontend": true,
+    },
+  },
+}

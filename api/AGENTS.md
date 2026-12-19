@@ -108,7 +108,7 @@ Config loaded via `internal/config.Load()` at startup; `godotenv` loads `.env` f
 | Env var                | Required | Default                                                         |
 | ---------------------- | -------- | --------------------------------------------------------------- |
 | `DATABASE_URL`         | yes      | —                                                               |
-| `ADDR`                 | no       | `:8080`                                                         |
+| `ADDR`                 | no       | `localhost:8080`                                                |
 | `CORS_ALLOWED_ORIGINS` | no       | local dev ports: `5173`, `4173`, `8787` (localhost + 127.0.0.1) |
 
 Comma-separated origins; surrounding whitespace is trimmed.
@@ -148,7 +148,7 @@ Create `.env` in `api/`:
 
 ```
 DATABASE_URL=postgres://user:password@localhost:5432/pantrywise
-ADDR=:8080
+ADDR=localhost:8080
 CORS_ALLOWED_ORIGINS=http://localhost:5173
 GOOSE_DRIVER=postgres
 GOOSE_DBSTRING=postgres://user:password@localhost:5432/pantrywise

@@ -39,16 +39,16 @@ It covers service/repo/mapper patterns, sqlc workflow, migrations, config, and p
 
 ## Commands
 
-| Where       | Command                          | Purpose                                 |
-| ----------- | -------------------------------- | --------------------------------------- |
-| repo root   | `buf generate`                   | Regenerate Go + TS from proto           |
-| `api/`      | `go run ./cmd/api/main.go`       | Run API (needs `.env`; default `:8080`) |
-| `api/`      | `go build ./... && go vet ./...` | Compile + static check                  |
-| `api/`      | `sqlc generate`                  | Regenerate query code                   |
-| `frontend/` | `pnpm dev` / `pnpm build`        | Dev server / production build           |
-| `frontend/` | `pnpm check`                     | `svelte-check` (types + a11y)           |
-| `frontend/` | `pnpm lint` / `pnpm format`      | Prettier + ESLint / auto-format         |
-| `frontend/` | `pnpm test`                      | Vitest (browser project needs Chromium) |
+| Where       | Command                          | Purpose                                          |
+| ----------- | -------------------------------- | ------------------------------------------------ |
+| repo root   | `buf generate`                   | Regenerate Go + TS from proto                    |
+| `api/`      | `go run ./cmd/api/main.go`       | Run API (needs `.env`; default `localhost:8080`) |
+| `api/`      | `go build ./... && go vet ./...` | Compile + static check                           |
+| `api/`      | `sqlc generate`                  | Regenerate query code                            |
+| `frontend/` | `pnpm dev` / `pnpm build`        | Dev server / production build                    |
+| `frontend/` | `pnpm check`                     | `svelte-check` (types + a11y)                    |
+| `frontend/` | `pnpm lint` / `pnpm format`      | Prettier + ESLint / auto-format                  |
+| `frontend/` | `pnpm test`                      | Vitest (browser project needs Chromium)          |
 
 Frontend uses pnpm (`packageManager: pnpm@12.10.1`); there is no root-level package manager.
 Backend has no tests yet — verify Go changes with `go build ./...` and `go vet ./...`.

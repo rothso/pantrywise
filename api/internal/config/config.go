@@ -16,7 +16,7 @@ type Config struct {
 
 func Load() Config {
 	cfg := Config{
-		Addr:           getEnv("ADDR", ":8080"),
+		Addr:           getEnv("ADDR", "localhost:8080"),
 		DatabaseURL:    getRequiredEnv("DATABASE_URL"),
 		AllowedOrigins: parseAllowedOrigins(getEnv("CORS_ALLOWED_ORIGINS", defaultAllowedOrigins)),
 	}
