@@ -10,8 +10,10 @@ import (
 	"pantrywise/internal/grocery"
 	pantry "pantrywise/internal/server"
 
+	connectcors "connectrpc.com/cors"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
+	"github.com/rs/cors"
 )
 
 func main() {
@@ -36,8 +38,16 @@ func main() {
 		&food.Repo{Queries: queries},
 	)
 
+	corsHandler := cors.New(cors.Options{
+		AllowedOrigins: cfg.AllowedOrigins,
+		AllowedMethods: connectcors.AllowedMethods(),
+		AllowedHeaders: append(connectcors.AllowedHeaders(), "Authorization"),
+		ExposedHeaders: connectcors.ExposedHeaders(),
+		MaxAge:         7200,
+	})
+
 	log.Printf("Starting server on %s", cfg.Addr)
-	err = http.ListenAndServe(cfg.Addr, srv)
+	err = http.ListenAndServe(cfg.Addr, corsHandler.Handler(srv))
 	if err != nil {
 		log.Fatal(err)
 	}

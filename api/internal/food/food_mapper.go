@@ -1,4 +1,4 @@
-﻿package food
+package food
 
 import (
 	pantry "pantrywise/internal"

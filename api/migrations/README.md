@@ -7,10 +7,19 @@ This directory contains database migrations managed by [Goose](https://github.co
 ### Prerequisites
 
 - goose CLI installed: `go install github.com/pressly/goose/v3/cmd/goose@latest`
-- `.env` file configured with `GOOSE_DRIVER`, `GOOSE_DBSTRING`, and `GOOSE_MIGRATION_DIR`
+- `.env` file configured with `GOOSE_DRIVER`, `GOOSE_DBSTRING`, `GOOSE_MIGRATION_DIR`, and `GOOSE_TABLE` (this project stores its version table at `pantry.goose_db_version`)
 - PostgreSQL database running (this project uses Neon)
 
 ### Common Commands
+
+Run all commands from `api/`, where the `.env` with the `GOOSE_*` config lives.
+
+Before the first `goose up` on a fresh database, create the schema that holds the version table
+(`GOOSE_TABLE=pantry.goose_db_version`):
+
+```sql
+CREATE SCHEMA IF NOT EXISTS pantry;
+```
 
 **View migration status**:
 
@@ -67,11 +76,10 @@ Each migration file contains two sections delimited by special comments:
 
 **Data Types**
 
-- UUID for all primary keys (using `gen_random_uuid()`)
+- UUID for all primary keys (using `uuidv7()`)
 - `TEXT` for strings (no character limits)
 - `NUMERIC` for quantities
-- `TIMESTAMP` for date/time (stores UTC)
-- `INTEGER` for prices (stored in cents to avoid floating point issues)
+- `TIMESTAMP` for date/time
 
 **Multi-Tenancy**
 
@@ -83,7 +91,7 @@ Each migration file contains two sections delimited by special comments:
 **Performance**
 
 - Indexes on foreign keys for join performance
-- Indexes on commonly queried columns (household_id, email, food_id)
+- Indexes on commonly queried columns (household_id, food_id)
 - Primary keys and foreign key constraints
 
 **Audit Trail**
@@ -95,7 +103,7 @@ Each migration file contains two sections delimited by special comments:
 
 - Foreign key constraints when possible
 - `ON DELETE SET NULL` for optional relationships
-- `UNIQUE` constraints for natural keys (e.g., email per household)
+- `UNIQUE` constraints for natural keys
 
 ## Adding New Migrations
 
@@ -112,4 +120,3 @@ Always include:
 2. All `DROP` statements in `-- +goose Down` (reverse order of creation)
 3. Proper foreign key relationships
 4. Indexes for performance
-

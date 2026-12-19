@@ -2,16 +2,17 @@
 
 ## Project Overview
 
-**Pantrywise** is a Go REST API for managing household grocery inventories and recipes. It's designed as a multi-tenant
-system where Users belong to Households, and each Household has Grocery Lists containing Items linked to Foods and
-Stores.
+**Pantrywise** is a Go backend for managing household grocery inventories and recipes. It's a multi-tenant system
+where Users belong to Households, and each Household has Grocery Lists containing Items linked to Foods, plus Recipes
+with Ingredients. The SvelteKit frontend (../frontend) consumes it over ConnectRPC.
 
 ### Core Architecture
 
-- **Framework**: Standard library `http.ServeMux` (no external routing framework)
-- **Database**: PostgreSQL via `pgx` connection pool with automatic pooling
-- **Transport**: HTTP with JSON (implicitly; handlers not yet sending responses)
-- **Structure**: Domain-driven with `internal/` packages for separate concerns
+- **Module**: `pantrywise` (Go 1.26), single module in `api/`
+- **Transport**: ConnectRPC v2 (`connectrpc.com/connect/v2`) mounted on stdlib `http.ServeMux` — no external
+  routing framework, no REST/JSON handlers
+- **Database**: PostgreSQL via `pgxpool`, accessed through sqlc-generated query code (`internal/db`)
+- **Structure**: Domain-driven `internal/` packages; proto definitions live in the repo root (`../proto`)
 
 ## Design Patterns
 
@@ -20,171 +21,190 @@ Stores.
 The server wires dependencies at startup (`cmd/api/main.go`):
 
 ```go
+queries := db.New(pool)
+
 srv := pantry.NewServer(
-&grocery.Repo{DB: db}, // Repo holds *pgxpool.Pool
+    &grocery.Repo{Queries: queries},
+    &food.Repo{Queries: queries},
 )
 ```
 
-**Key Point**: Handlers are created via factory functions that capture the Repo:
+CORS is applied in `main.go` by wrapping the server with `rs/cors`, using
+`connectrpc.com/cors` for methods/headers/exposed-headers so the Connect protocol works from browsers.
+
+### 2. Connect Services (not HTTP handlers)
+
+Every domain exposes a Connect service. Service structs embed the generated
+`Unimplemented*ServiceHandler` (so undeclared RPCs return `CodeUnimplemented`) and capture their repo:
 
 ```go
-// grocery_handler.go
-func HandleList(repo *Repo) http.HandlerFunc {
-return func (w http.ResponseWriter, r *http.Request) { ... }
+type Service struct {
+    groceryv1connect.UnimplementedGroceryServiceHandler
+    repo *Repo
+}
+
+func NewService(repo *Repo) *Service {
+    return &Service{repo: repo}
 }
 ```
 
-All new handlers must follow this pattern—pass dependencies via closure, not global state.
-
-### 2. Middleware & Context
-
-Authentication flows through `middleware.Authenticate` which:
-
-1. Validates credentials (currently TODO: JWT extraction)
-2. Stores UserID and HouseholdID in `context.Context`
-3. Uses typed context keys (`HouseholdIDKey`, `UserIDKey`) in `middleware/context.go`
-
-**To access IDs in handlers**:
+All new RPCs must follow this pattern — dependencies via constructor, no globals. Services are registered
+wholesale in `internal/server/server.go`:
 
 ```go
-householdID, ok := middleware.HouseholdID(r.Context())
-userID, ok := middleware.UserID(r.Context())
+connectServer := connect.NewServer()
+groceryv1connect.RegisterGroceryServiceHandler(connectServer, grocery.NewService(s.groceryRepo))
+foodv1connect.RegisterFoodServiceHandler(connectServer, food.NewService(s.foodRepo))
+connecthttp.Mount(protected, connectServer)
 ```
 
-### 3. Repository Pattern for Data Access
+Adding a method to an existing service requires **no routing changes** — only proto + implementation.
 
-Each domain module has a `Repo` struct holding `*pgxpool.Pool`. Queries go through repo methods:
+### 3. Error Handling
+
+Return typed Connect errors, never raw errors:
+
+```go
+return nil, connect.NewError(connect.CodeUnauthenticated, "household ID not found in context")
+return nil, connect.NewError(connect.CodeInternal, "failed to retrieve grocery lists")
+```
+
+### 4. Middleware & Context
+
+All routes pass through `middleware.Authenticate` (`/` is wrapped in the protected mux). It is still a **stub**:
+it injects hardcoded placeholder UUIDs (zero user ID, one test household ID) into the request context. JWT
+extraction is TODO — see `internal/middleware/auth.go`.
+
+Services read tenant/user IDs from context via typed keys:
+
+```go
+householdID, ok := middleware.HouseholdID(ctx)
+userID, ok := middleware.UserID(ctx)
+```
+
+### 5. Repository Pattern with sqlc
+
+Each domain module has a `Repo` struct holding `*db.Queries` (sqlc-generated):
 
 ```go
 type Repo struct {
-DB *pgxpool.Pool
-}
-
-func (r *Repo) GetGroceryList(ctx context.Context) ([]List, error) {
-// SQL queries here using pgx, context for cancellation
-rows, err := r.DB.Query(ctx, "SELECT ... FROM grocery_lists")
-defer rows.Close()
+    Queries *db.Queries
 }
 ```
 
-**Convention**:
+- SQL lives in annotated query files: `internal/grocery/queries/grocery.sql`, `internal/food/queries/food.sql`
+- `sqlc generate` (config: `api/sqlc.yaml`) regenerates `internal/db` (package `db`, pgx/v5 driver,
+  UUID columns mapped to `github.com/google/uuid`)
+- Repos convert sqlc rows into domain models; joined/flat result sets are assembled in Go (see
+  `grocery_repo.go`, which builds `List` → `Item` → `RelatedRecipe` trees from one flat query)
+- Multi-tenancy: **every query must be scoped by `household_id`**
+- Transactions: `queries.WithTx(tx)`
 
-- Methods always accept `context.Context` as first parameter (for timeouts/cancellation)
-- Return `(T, error)` pattern
-- Use `r.DB.Query()`, `r.DB.QueryRow()`, or `r.DB.Exec()` with context as first arg
-- pgx provides better performance and batch operations vs database/sql
+### 6. Configuration & Environment
 
-### 4. Configuration & Environment
+Config loaded via `internal/config.Load()` at startup; `godotenv` loads `.env` from the working directory
+(run from `api/`).
 
-- Config loaded via `internal/config/Load()` at startup
-- Uses `godotenv` to load `.env` file (optional, for local dev)
-- Required env vars parsed with `getRequiredEnv()` (fatal if missing)
-- Optional vars use `getEnv(key, fallback)`
+| Env var                | Required | Default                                                         |
+| ---------------------- | -------- | --------------------------------------------------------------- |
+| `DATABASE_URL`         | yes      | —                                                               |
+| `ADDR`                 | no       | `:8080`                                                         |
+| `CORS_ALLOWED_ORIGINS` | no       | local dev ports: `5173`, `4173`, `8787` (localhost + 127.0.0.1) |
 
-**Current required**: `DATABASE_URL` (PostgreSQL connection string)
+Comma-separated origins; surrounding whitespace is trimmed.
 
-### 5. Domain Models & Cross-Domain References
+### 7. Domain Models
 
-Models live at package level (`internal/grocery/grocery.go`, `internal/food.go`, etc.):
+- `internal/food.go` (package `pantry`, shared): `Food`, and `Unit` enum constants:
+  `g`, `ml`, `lbs`, `cups`, `pcs`, `tsp`
+- `internal/grocery`: `List` (contains `[]Item`), `Item` (references `*Food`, `[]RelatedRecipe`), `RelatedRecipe`
+- `internal/recipe` (package `recipe`): `Recipe` and `Ingredient` — **model only**; no repo/service yet
+- All entities use `uuid.UUID`; pointers for optional relationships, slices for 1-to-many
 
-- `Grocery.List` contains `[]Item`
-- `Item` references `*Food`, `*Store`, `[]Recipe`
-- All entities use `uuid.UUID` from `google/uuid`
-- `Unit` is an enum string (g, ml, cups, pcs, tsp)
+### 8. Proto & Code Generation
 
-**Pattern**: Pointers for optional relationships, slices for 1-to-many.
+Services are defined in `../proto/pantrywise/grocery/v1/` (`grocery.proto`, `food.proto`), package
+`pantrywise.grocery.v1`. Codegen is driven by `buf` from the repo root (`buf.gen.yaml`, `buf.yaml`):
 
-### 6. Routing Registration
+- Go → `api/internal/gen` (messages + `groceryv1connect` service stubs)
+- TypeScript → `frontend/src/lib/gen`
 
-Routes added in `server.routes()`:
+Run `buf generate` from the repo root after changing any `.proto`. **Never edit `internal/gen` or
+`frontend/src/lib/gen` by hand.** Current RPC surface:
 
-```go
-func (s *Server) routes() {
-protected := http.NewServeMux()
-protected.HandleFunc("GET /grocery", grocery.HandleList(s.groceryRepo))
+| Service        | RPC               | Status        |
+| -------------- | ----------------- | ------------- |
+| GroceryService | GetHousehold      | Unimplemented |
+| GroceryService | ListGroceryLists  | Implemented   |
+| GroceryService | GetGroceryList    | Unimplemented |
+| GroceryService | CreateGroceryList | Unimplemented |
+| GroceryService | AddGroceryItem    | Unimplemented |
+| GroceryService | ListRecipes       | Unimplemented |
+| FoodService    | SearchFoods       | Implemented   |
 
-s.router.Handle("/", middleware.Authenticate(protected))
-}
+## Environment Setup & Database Migrations
+
+Create `.env` in `api/`:
+
 ```
-
-**Key**: Protected routes go in a submux wrapped by middleware. New routes require:
-
-1. Add handler in domain package (e.g., `grocery.HandleCreate`)
-2. Register in `protected.HandleFunc("METHOD /path", ...)`
-
-### 7. Testing & Build Patterns
-
-- Package is `module Pantrywise` (see `go.mod`)
-- Standard `go run`, `go build`, `go test` commands
-- Tests should follow Go convention: `*_test.go` files, `Testing` or `Test` prefix for test packages
-
-### 8. Environment Setup & Database Migrations
-
-Create `.env` in project root:
-
-```
-DATABASE_URL=postgres://user:password@localhost:5432/Pantrywise
+DATABASE_URL=postgres://user:password@localhost:5432/pantrywise
 ADDR=:8080
+CORS_ALLOWED_ORIGINS=http://localhost:5173
+GOOSE_DRIVER=postgres
+GOOSE_DBSTRING=postgres://user:password@localhost:5432/pantrywise
+GOOSE_MIGRATION_DIR=./migrations
+GOOSE_TABLE=pantry.goose_db_version
 ```
 
-**Migrations with Goose**:
-
-- All migrations live in `migrations/` directory
-- Run migrations from the root directory before starting the server:
-  ```bash
-  goose up
-  ```
-- Check status: `goose status`
-- Rollback one migration: `goose down`
+**Migrations with Goose**: run from `api/` before starting the server — goose reads its `GOOSE_*` config from
+`.env`. See `migrations/README.md` for commands, file conventions, and schema guidelines.
 
 Run API: `go run ./cmd/api/main.go`
 
 ## Key Files to Know
 
-| File                                           | Purpose                                      |
-|------------------------------------------------|----------------------------------------------|
-| `cmd/api/main.go`                              | Entry point, wires dependencies              |
-| `internal/server/server.go`                    | HTTP server, routes setup                    |
-| `internal/config/config.go`                    | Config loading from env                      |
-| `internal/middleware/auth.go`                  | Auth middleware (JWT TODO)                   |
-| `internal/grocery/{grocery,_handler,_repo}.go` | Grocery domain (model, handler, data access) |
-| `internal/food.go`                             | Food entity and Unit constants               |
-| `migrations/`                                  | Goose SQL migrations                         |
-
-**Key Design**:
-
-- All rows include `created_at`/`updated_at` (audit trail)
-- UUIDs for all primary keys
-- Prices stored as `INTEGER` (cents, not float)
-- Colors stored as `INTEGER`
+| File                                                    | Purpose                                         |
+| ------------------------------------------------------- | ----------------------------------------------- |
+| `cmd/api/main.go`                                       | Entry point: pool, DI wiring, CORS, listen      |
+| `internal/server/server.go`                             | Mux + Connect service registration + auth wrap  |
+| `internal/config/config.go`                             | Env config loading                              |
+| `internal/middleware/{auth,context}.go`                 | Auth stub (JWT TODO) + typed context keys       |
+| `internal/grocery/{grocery,_service,_repo,_mapper}.go`  | Grocery domain: model, RPC, data, proto mapping |
+| `internal/food/{food_repo,food_service,food_mapper}.go` | Food domain                                     |
+| `internal/{grocery,food}/queries/*.sql`                 | sqlc query sources                              |
+| `internal/db/`                                          | sqlc-generated query code (DO NOT EDIT)         |
+| `internal/food.go`                                      | Shared `Food` entity + `Unit` constants         |
+| `internal/gen/`                                         | buf-generated Go (DO NOT EDIT)                  |
+| `migrations/`                                           | Goose SQL migrations                            |
 
 ## Common Tasks
 
-### Adding a New Endpoint
+### Adding a New RPC to an Existing Service
 
-1. Create handler function in domain package: `func HandleCreate(repo *Repo) http.HandlerFunc`
-2. Implement repo method for data access: `func (r *Repo) Create(ctx context.Context, ...) error`
-3. Register in `server.routes()`: `protected.HandleFunc("POST /path", domain.HandleCreate(s.domainRepo))`
-4. Extract IDs from context: `householdID, _ := middleware.HouseholdID(r.Context())`
+1. Add the message/rpc to the relevant `.proto` in `../proto/pantrywise/grocery/v1/`
+2. Run `buf generate` from the repo root
+3. Implement the method on the domain `Service` (`func (s *Service) Method(ctx context.Context, req *groceryv1.XRequest) (*groceryv1.XResponse, error)`)
+4. Add SQL to the domain's `queries/*.sql` and run `sqlc generate` in `api/`
+5. No routing changes needed
+
+### Adding a New Service
+
+1. Define it in a new/existing `.proto`, `buf generate`
+2. Create `internal/<domain>/` with `Repo`, `Service`, model, and mapper following the grocery/food packages
+3. Register it in `server.routes()`: `<domain>v1connect.Register<Service>Handler(connectServer, <domain>.NewService(s.<domain>Repo))`
+4. Wire the repo in `cmd/api/main.go` and `server.NewServer`
 
 ### Adding Database Interaction
 
-- All queries use `r.DB.Query(ctx, ...)`, `r.DB.QueryRow(ctx, ...)`, or `r.DB.Exec(ctx, ...)`
-- Context must be first parameter in pgx calls
-- Always accept `context.Context` in repo methods
-- Handle PostgreSQL errors explicitly (pgx returns `pgx.PgError` for database errors)
-- Example: `rows, err := r.DB.Query(ctx, "SELECT id, name FROM foods WHERE household_id = $1", householdID)`
-
-### Extending the Data Model
-
-- Add structs in domain packages (or root `internal/` for shared types like `Food`)
-- Use `uuid.UUID` for IDs, pointers for optional relationships
-- Update repos to fetch/persist the new fields
+1. Add an annotated query (`-- name: QueryName :many|:one|:exec`) to `internal/<domain>/queries/`
+2. Run `sqlc generate` in `api/`
+3. Call it from a repo method; keep `context.Context` first and pass `householdID` for tenant scoping
+4. sqlc returns typed rows/params in `internal/db`; NULL columns become `pgtype.*` types (`pgtype.Text`,
+   `pgtype.Timestamp`, `pgtype.Numeric`, nullable UUIDs as pointers)
 
 ## Known Limitations & TODOs
 
-- JWT authentication not implemented (see `middleware/auth.go` line 10 TODO)
-- Handlers not yet returning JSON responses
-- No error response formatting standard
-- Database schema not initialized
-
+- JWT authentication not implemented — `middleware/auth.go` injects hardcoded placeholder UUIDs for every request
+- 5 of 6 GroceryService RPCs are still `Unimplemented`; `internal/recipe` has models but no repo/service
+- No Go tests exist yet
+- Dead code in `middleware/auth.go` (`var err error; if err != nil`) left from the stub
