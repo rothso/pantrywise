@@ -7,6 +7,4 @@
 
 <svelte:head><link rel="icon" href={favicon} /></svelte:head>
 
-<div class="dark h-screen w-full bg-background text-foreground">
-  {@render children()}
-</div>
+{@render children()}

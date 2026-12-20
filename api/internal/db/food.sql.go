@@ -31,7 +31,7 @@ ORDER BY hu.usage_count DESC NULLS LAST,
          f.updated_at DESC,
          f.name,
          f.food_id
-LIMIT 20
+LIMIT 5
 `
 
 type GetInitialSearchFoodsRow struct {
@@ -61,14 +61,7 @@ func (q *Queries) GetInitialSearchFoods(ctx context.Context, householdID uuid.UU
 
 const searchFoods = `-- name: SearchFoods :many
 WITH search AS (
-    SELECT lower(btrim($2)) AS term,
-           replace(
-               replace(
-                   replace(lower(btrim($2)), E'\\', E'\\\\'),
-                   '%', E'\\%'
-               ),
-               '_', E'\\_'
-           ) || '%' AS prefix
+    SELECT lower(btrim($2)) AS term
 )
 SELECT f.food_id AS id,
        f.name
@@ -77,19 +70,19 @@ CROSS JOIN search AS s
 WHERE f.household_id = $1
   AND s.term <> ''
   AND (
-      lower(f.name) LIKE s.prefix ESCAPE E'\\'
+      strpos(lower(f.name), s.term) > 0
       OR lower(f.name) % s.term
       OR s.term <% lower(f.name)
   )
 ORDER BY
-    (lower(f.name) LIKE s.prefix ESCAPE E'\\') DESC,
+    (strpos(lower(f.name), s.term) = 1) DESC,
     GREATEST(
         similarity(lower(f.name), s.term),
         word_similarity(s.term, lower(f.name))
     ) DESC,
     lower(f.name),
     f.food_id
-LIMIT 20
+LIMIT 5
 `
 
 type SearchFoodsParams struct {

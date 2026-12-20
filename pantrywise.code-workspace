@@ -25,11 +25,11 @@
           },
           {
             "folder": "frontend",
-            "name": "Serve Frontend (dev)",
+            "name": "Debug Frontend (Server)",
           },
           {
             "folder": "frontend",
-            "name": "Debug Frontend (Chrome)",
+            "name": "Debug Frontend (Client)",
           },
         ],
         "stopAll": true,
